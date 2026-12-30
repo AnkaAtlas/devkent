@@ -1,0 +1,56 @@
+<!doctype html><html lang="tr"><meta charset="utf-8"><title>Ses denemesi</title>
+<style>body{font:15px system-ui;background:#231942;color:#fff1dc;margin:24px;max-width:1000px}button{background:#5e548e;color:#fff1dc;border:0;border-radius:10px;padding:9px 13px;margin:3px;font:inherit;cursor:pointer}button:hover{background:#e07a8b}button.on{background:#f5b83d;color:#231942}h2{color:#ffb58a;margin:18px 0 6px}label{margin-right:18px}pre{background:#0004;padding:10px;border-radius:8px;white-space:pre-wrap}</style>
+<h1>Devkent: ses denemesi</h1><button id="go">Sesi aç</button> <span id="info"></span>
+<h2>Efektler</h2><div id="fx"></div><h2>Yaratık böğürmeleri</h2><div id="honk"></div><h2>Toplama</h2><div id="mat"></div>
+<h2>Diyar</h2><div id="bio"></div>
+<h2>Ortam</h2><p id="ctl"></p><button id="test">Ölçümleri çalıştır</button><pre id="out"></pre>
+<script type="module">
+import { createAudio, SOUND_NAMES, _music as MU } from '../js/audio.js';
+const $ = id => document.getElementById(id), au = createAudio(), S = { night: 0, biome: 'cayir', tension: 0, speed: 0, boosting: false, inTown: false };
+window.au = au; window.S = S;
+const btn = (box, t, f) => { const b = document.createElement('button'); b.textContent = t; b.onclick = () => { au.unlock(); f(b); }; $(box).append(b); return b; };
+$('go').onclick = () => au.unlock();
+for (const n of SOUND_NAMES) if (n !== 'honk') btn('fx', n, () => au.play(n));
+const SP = { kaplumbaga: 'Kaplumbağa', yengec: 'Yengeç', mamut: 'Mamut', salyangoz: 'Salyangoz' }, MT = ['odun', 'kum', 'mantar', 'buz', 'demir', 'yildiz'];
+for (const k in SP) btn('honk', SP[k], () => au.play('honk', { species: k }));
+for (const k of MT) btn('mat', k, () => au.play('harvest', { good: k }));
+for (const k in MU.STYLE) btn('bio', k, b => { S.biome = k; for (const x of $('bio').children) x.classList.toggle('on', x === b); });
+for (const [k, t] of [['night', 'Gece'], ['tension', 'Gerilim'], ['speed', 'Hız'], ['boosting', 'Koşu'], ['inTown', 'Kentte'], ['master', 'Ana ses'], ['music', 'Müzik'], ['sfx', 'Efekt']]) {
+  const l = document.createElement('label'), i = document.createElement('input'), chk = k === 'boosting' || k === 'inTown'; i.type = chk ? 'checkbox' : 'range'; if (!chk) { i.min = 0; i.max = k === 'speed' ? 45 : 1; i.step = 0.01; i.value = { master: 0.8, music: 0.6, sfx: 0.8 }[k] ?? 0; }
+  i.oninput = () => { const v = chk ? i.checked : +i.value; if (k in S) S[k] = v; else au.setVolume({ [k]: v }); }; l.append(t + ' ', i); $('ctl').append(l); }
+let pt = performance.now(); (function f() { const n = performance.now(); au.update((n - pt) / 1000, S); pt = n; $('info').textContent = JSON.stringify(au.info); requestAnimationFrame(f); })();
+
+// ── ölçüm ──
+const RATE = 48000, db = x => +(20 * Math.log10(x + 1e-9)).toFixed(1);
+function fftPow(x, off, n) { const re = new Float64Array(n), im = new Float64Array(n); for (let i = 0; i < n; i++) re[i] = (x[off + i] || 0) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / n));
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) [re[i], re[j]] = [re[j], re[i]]; }
+  for (let L = 2; L <= n; L <<= 1) for (let i = 0; i < n; i += L) for (let k = 0; k < L / 2; k++) { const a = -2 * Math.PI * k / L, c = Math.cos(a), s = Math.sin(a), p = i + k, q = p + L / 2, xr = re[q] * c - im[q] * s, xi = re[q] * s + im[q] * c; re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi; }
+  return re.map((v, i) => v * v + im[i] * im[i]).subarray(0, n / 2); }
+function analyse(buf) {
+  const L = buf.getChannelData(0), R = buf.getChannelData(1), n = L.length, w = 2400, win = []; let pk = 0, nan = 0;
+  for (let i = 0; i < n; i++) { const a = Math.max(Math.abs(L[i]), Math.abs(R[i])); if (!(a >= 0)) nan++; if (a > pk) pk = a; }
+  for (let i = 0; i + w <= n; i += w) { let e = 0; for (let j = 0; j < w; j++) e += (L[i + j] ** 2 + R[i + j] ** 2) / 2; win.push(e / w); }
+  const top = Math.max(...win), act = win.filter(e => e > top * 0.01), rms = Math.sqrt(act.reduce((a, b) => a + b, 0) / act.length); let last = win.length - 1; while (last > 0 && win[last] < top * 0.001) last--;
+  const N = 4096, P = new Float64Array(N / 2), step = Math.max(N, Math.floor(n / 60)); for (let o = 0; o + N < n; o += step) fftPow(L, o, N).forEach((v, i) => { P[i] += v; });
+  let s = 0, c = 0, hi = 0, lo = 0; P.forEach((v, i) => { const f = i * RATE / N; s += v; c += v * f; if (f > 5000) hi += v; if (f < 120) lo += v; });
+  return { tepe: +pk.toFixed(3), rms: db(rms), enYuksek: db(Math.sqrt(top)), sure: +((last + 1) * w / RATE).toFixed(2), merkezHz: Math.round(c / s), tizPay: +(hi / s).toFixed(3), basPay: +(lo / s).toFixed(2), nan };
+}
+async function render(sec, f, o = {}) { const c = new OfflineAudioContext(2, RATE * sec, RATE), a = createAudio({ context: c, seed: 7, ...o }); a.ctx = c; a.setVolume({ master: 0.8, music: 0.6, sfx: 0.8 }); f(a); return analyse(await c.startRendering()); }
+function pumpAll(a, sec) { a.pump(0.5); for (let t = 0.25; t < sec; t += 0.25) a.ctx.suspend(t).then(() => { a.pump(t + 0.5); a.ctx.resume(); }); } // gerçek zamanlayıcı gibi azar azar
+window.testFx = async () => { const out = {}; for (const n of SOUND_NAMES) for (const v of n === 'honk' ? Object.keys(SP) : n === 'harvest' ? MT : ['']) { const o = n === 'honk' ? { species: v } : { good: v }; out[v ? n + ':' + v : n] = await render(6, a => a.play(n, { ...o, at: 0.1 })); } return out; };
+window.testMusic = async (sec = 90, only) => { const out = {};
+  for (const b of only ? [only] : Object.keys(MU.STYLE)) for (const [ad, st] of [['gündüz', {}], ['gece', { night: 1 }], ['gerilim', { tension: 1 }]]) { const log = []; const t0 = performance.now(); const r = await render(sec, a => { a.update(0.01, { biome: 'cayir' }); a.update(5, { biome: b, ...st }); pumpAll(a, sec); }, { log });
+    const mel = log.filter(x => !x.drum && x.t < sec), all = mel.length; let bad = 0, longN = 0, longOk = 0; const pcs = new Set();
+    for (const x of mel) { const pc = (((x.m - MU.TONIC - x.root) % 12) + 12) % 12; if (!MU.SCALES[x.scale].n.some(v => Math.abs(v - pc) < 0.01 || Math.abs(v - pc) > 11.99)) bad++; if (x.t > 15) pcs.add(x.scale);
+      if (x.role === 'ezgi' && x.d > 0.9 && x.chord) { longN++; const ch = MU.SCALES[x.scale].ch[x.chord].map(d => MU.SCALES[x.scale].n[d % 7]); if (ch.some(v => Math.abs(v - pc) < 0.01)) longOk++; } }
+    const M = mel.filter(x => x.role === 'ezgi' || x.role === 'sus'); let big = 0; for (let i = 1; i < M.length; i++) if (Math.abs(M[i].m - M[i - 1].m) > 12.1) big++;
+    out[b + ' ' + ad] = { ...r, hesapMs: Math.round(performance.now() - t0), notaSn: +(all / sec).toFixed(1), ezgiSn: +(M.length / sec).toFixed(1), vurusSn: +(log.filter(x => x.drum && x.t < sec).length / sec).toFixed(1), gamDisi: bad, uzunUyum: longOk + '/' + longN, buyukAtlama: big, aralik: [Math.min(...mel.map(x => x.m)), Math.max(...mel.map(x => x.m))].map(v => +v.toFixed(1)).join('-'), makam: [...pcs].join() }; }
+  return out; };
+window.testLoad = async () => { const T = async (f, mk = true, sus = false) => { const c = new OfflineAudioContext(2, RATE * 10, RATE), a = mk && createAudio({ context: c, seed: 7 }); if (a) { a.ctx = c; f(a); } if (sus) for (let t = 0.25; t < 10; t += 0.25) c.suspend(t).then(() => c.resume()); const t0 = performance.now(); await c.startRendering(); return Math.round(performance.now() - t0); };
+  return { bos: await T(0, false), bosDurakli: await T(0, false, true), ortam: await T(() => {}), muzik: await T(a => pumpAll(a, 10)), gerilim: await T(a => { a.update(0.1, { tension: 1 }); pumpAll(a, 10); }) }; }; // 10 sn sesin hesaplanma süresi (ms)
+window.testMix = async () => ({ hepsi: await render(12, a => { a.update(0.1, { tension: 1, boosting: true, speed: 45, inTown: true }); pumpAll(a, 12); for (let k = 0; k < 6; k++) for (const n of ['ram', 'meteorHit', 'worm', 'wormBite', 'grow', 'storm', 'win', 'build', 'sell']) a.play(n, { gain: 1.4, at: 0.3 + k * 1.7 }); }),
+  ortam: Object.fromEntries(await Promise.all(Object.keys(MU.STYLE).map(async b => [b, await render(8, a => { a.update(0.1, { biome: b, speed: 24 }); })]))), kent: await render(8, a => { for (let i = 0; i < 60; i++) a.update(0.1, { inTown: true }); }), kosu: await render(4, a => { for (let i = 0; i < 43; i++) a.update(0.1, { boosting: true, speed: 44 }); }) });
+const show = o => Object.entries(o).map(([k, v]) => k.padEnd(20) + JSON.stringify(v)).join('\n');
+$('test').onclick = async () => { $('out').textContent = 'Ölçülüyor…'; $('out').textContent = show(await testFx()) + '\n\n' + show(await testMusic()) + '\n\n' + show(await testMix()); };
+window.table = o => { for (const [k, v] of Object.entries(o)) console.log(k.padEnd(20), Object.entries(v).map(([a, b]) => a + '=' + (typeof b === 'object' ? JSON.stringify(b) : b)).join(' ')); return 'tamam'; };
+</script></html>
